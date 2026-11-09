@@ -2,8 +2,7 @@ FROM alpine:latest
 LABEL maintainer="pader <huangmnlove@163.com>"
 
 # 安装依赖
-RUN set -eux; \
-    apk add --no-cache openjdk17-jre libstdc++
+RUN apk add --no-cache openjdk17-jre ca-certificates tzdata
 
 # 设置环境变量
 ENV MODE="cluster" \
@@ -11,7 +10,9 @@ ENV MODE="cluster" \
     BASE_DIR="/home/nacos" \
     CLASSPATH=".:/home/nacos/conf:$CLASSPATH" \
     CLUSTER_CONF="/home/nacos/conf/cluster.conf" \
-    FUNCTION_MODE="all" \
+    FUNCTION_MODE="microservice" \
+    NACOS_AI_PIPELINE_ENABLED="false" \
+    NACOS_AI_PIPELINE_SKILL_SCANNER_ENABLED="false" \
     JAVA_HOME="/usr/lib/jvm/java-17-openjdk" \
     NACOS_USER="nacos" \
     JAVA="/usr/lib/jvm/java-17-openjdk/bin/java" \
@@ -24,7 +25,7 @@ ENV MODE="cluster" \
     TOMCAT_ACCESSLOG_ENABLED="false" \
     TIME_ZONE="Asia/Shanghai"
 
-ARG NACOS_VERSION=3.2.3
+ARG NACOS_VERSION=3.3.0
 ARG HOT_FIX_FLAG=""
 
 WORKDIR $BASE_DIR
@@ -47,5 +48,6 @@ RUN mkdir -p logs \
     && chmod +x bin/docker-startup.sh
 
 EXPOSE 8848
-EXPOSE 9848 8080
-ENTRYPOINT ["sh","bin/docker-startup.sh"]
+EXPOSE 9848 8080 9080
+EXPOSE 5353/tcp 5353/udp
+ENTRYPOINT ["bash", "bin/docker-startup.sh"]
