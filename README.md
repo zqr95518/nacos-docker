@@ -39,7 +39,7 @@ not be reused.
   to [Removing the Master-Slave Image Configuration](https://github.com/nacos-group/nacos-docker/wiki/%E7%A7%BB%E9%99%A4%E6%95%B0%E6%8D%AE%E5%BA%93%E4%B8%BB%E4%BB%8E%E9%95%9C%E5%83%8F%E9%85%8D%E7%BD%AE)
 * Since Nacos 1.3.1 version, the database storage has been upgraded to 8.0, and it is backward compatible
 * If you use a custom database, you need to initialize
-  the [database script](https://github.com/alibaba/nacos/blob/3.3.0/plugin-default-impl/nacos-default-datasource-plugin/nacos-datasource-plugin-mysql/src/main/resources/META-INF/mysql-schema.sql) yourself for
+  the [database script](https://github.com/alibaba/nacos/blob/3.3.1/plugin-default-impl/nacos-default-datasource-plugin/nacos-datasource-plugin-mysql/src/main/resources/META-INF/mysql-schema.sql) yourself for
   the first time.
 
 ## Quick Start
@@ -72,18 +72,76 @@ docker run --name nacos-standalone-derby-v2.5.1 \
     -d nacos/nacos-server:v2.5.1
 ```
 
+## Native Server image (experimental)
+
+`build/Dockerfile.Native` runs the Native executable of a Native archive instead of the JVM. Nacos does not
+publish a Native archive yet. Build one from alibaba/nacos with its `native` profile (see
+`bootstrap/README-AOT.md`), and copy it to `build/native-dist/nacos-native.tar.gz`. Each archive is built for
+one datasource, and the image must name the same datasource:
+
+```shell
+docker build -f build/Dockerfile.Native \
+    --build-arg NACOS_NATIVE_DATASOURCE=mysql \
+    -t nacos/nacos-server:native-mysql build
+
+docker run --name nacos-native-mysql \
+    -e NACOS_AUTH_TOKEN=${your_nacos_auth_secret_token} \
+    -e NACOS_AUTH_IDENTITY_KEY=${your_nacos_server_identity_key} \
+    -e NACOS_AUTH_IDENTITY_VALUE=${your_nacos_server_identity_value} \
+    -e MYSQL_SERVICE_HOST=${mysql_host} \
+    -e MYSQL_SERVICE_DB_NAME=${mysql_database} \
+    -e MYSQL_SERVICE_USER=${mysql_user} \
+    -e MYSQL_SERVICE_PASSWORD=${mysql_password} \
+    -p 8848:8848 \
+    -p 9848:9848 \
+    -p 8080:8080 \
+    -d nacos/nacos-server:native-mysql
+```
+
+* The archive decides the standalone or cluster mode, the deployment and the datasource. `MODE`,
+  `SPRING_DATASOURCE_PLATFORM` and `FUNCTION_MODE` may repeat these values, but a value that differs makes the
+  container exit before Nacos starts.
+* The MySQL variables are the same as in the other images. For PostgreSQL, build the archive for the
+  `postgresql` datasource, pass `--build-arg NACOS_NATIVE_DATASOURCE=postgresql`, and mount a copy of
+  `conf/application.properties` in which the PostgreSQL lines (commented in the template) replace the MySQL URL.
+* The archive contains no nacos-default-ai-* plugin, but the core AI module is in it. The MCP, Skill and ARD registries and AI resource search keep the values the
+  archive was built with, which are the defaults: the three registries are off, and resource search is on.
+  Setting one of them to another value, for example `NACOS_AI_REGISTRY_ENABLED=true`, makes the Server refuse to
+  start.
+* `NACOS_NATIVE_OPTS` passes Native VM options, for example `-Xmx1g`.
+* The Server runs as uid 1000, not root. Bind-mounted `/home/nacos/data` and `/home/nacos/logs` directories must
+  be writable by that uid; named volumes take the ownership of the image directories.
+* The archive must come from a linux/amd64 build whose glibc is not newer than that of Ubuntu 24.04, the base
+  image.
+* A nightly workflow (`.github/workflows/native-nightly.yml`) builds the image from the default branch of
+  alibaba/nacos when that branch had a commit in the last 24 hours (02:00 Beijing time). It tests the MySQL and
+  PostgreSQL images and publishes the ones that pass to `ghcr.io/<owner>/nacos-server`: `native-nightly` and
+  `native-nightly-<UTC date>` for MySQL, `native-nightly-postgresql` and `native-nightly-postgresql-<UTC date>` for
+  PostgreSQL. Only amd64 is built.
+* The build configuration of the archive must exclude Spring Boot's DataSource auto-configuration:
+  `spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration`. Nacos uses
+  its own connection pools. The native profile has no embedded database driver, and without a DataSource URL the
+  auto-configuration fails at startup. The nightly workflow writes this line.
+* The executable writes its logs to `user.home/nacos/logs` even when `-Dnacos.home` is set. For the container user that
+  is `/home/nacos/nacos/logs`, which cannot be created, so the image links `/home/nacos/nacos` to `/home/nacos`. This is
+  a workaround for that behaviour, not a fix of it.
+* The nightly build passes `build/native-metadata`, which registers the public methods of `com.zaxxer.hikari.HikariConfig`.
+  Spring binds the pool keys `nacos.plugin.datasource.db.pool.config.*` to that class by reflection. The bundled HikariCP
+  metadata of Nacos does not list those methods, so an executable that gets a pool key fails at startup. The JVM image sets
+  four pool keys. Remove the directory once the bundled metadata lists the methods.
+
 ## Advanced Usage
 
 * Tips: You can change [the version of the Nacos image](https://hub.docker.com/r/nacos/nacos-server/tags) in the compose file from the following configuration. `example/.env`
 
 ```dotenv
-NACOS_VERSION=v3.3.0
+NACOS_VERSION=v3.3.1
 ```
 
 Both Standard and Slim support `linux/amd64` and `linux/arm64`; Arm Macs do not require the Slim variant. Example Slim tag:
 
 ```dotenv
-NACOS_VERSION=v3.3.0-slim
+NACOS_VERSION=v3.3.1-slim
 ```
 
 Run the following command：
@@ -259,9 +317,9 @@ This is useful when a plugin jar and its runtime dependency jars need to be moun
 example, an LDAP deployment can mount the LDAP auth plugin jar in one directory and the required
 `spring-ldap-core` dependency jars in another.
 
-## Upgrade to 3.3.0
+## Upgrade to 3.3.1
 
-This branch's Dockerfiles and configuration template target 3.3.0 and retain Java 17. To build older Nacos versions, use the corresponding repository revision; changing only `NACOS_VERSION` back to 3.2 is not supported by this template.
+This branch's Dockerfiles and configuration template target 3.3.1 and retain Java 17. To build older Nacos versions, use the corresponding repository revision; changing only `NACOS_VERSION` back to 3.2 is not supported by this template.
 
 1. Back up the database and each node's data, configuration and plugins. Apply reviewed incremental DDL from the target schema. `mysql-init.sh` and the MySQL example Dockerfiles initialize new databases; they do not upgrade existing MySQL volumes.
 2. Add `ai_resource_search_document`, `ai_resource_search_chunk`, `ai_resource_task` and their indexes to external databases. Search is enabled by default. `NACOS_AI_RESOURCE_SEARCH_ENABLED=false` temporarily disables it, but ARD then cannot be enabled. Check the actual `permissions.resource` size and other database-specific changes; never replay the full initialization SQL against production data.
@@ -270,7 +328,7 @@ This branch's Dockerfiles and configuration template target 3.3.0 and retain Jav
 5. Retain each node's existing data. Plugin states and runtime configuration live under `data/plugin`; persisted overrides take precedence over static settings. `.enabled` supplies initial state, so update existing states through plugin management. `RESTART` properties still require a restart. Never share one data volume between nodes.
 6. Mount only plugins verified for 3.3. Old AI Pipeline Builders, AI Resource Import SPIs and removed Config migration Mappers require migration. Follow the official runbook for historical A2A/MCP, Raft data and rollback boundaries; changing the image tag alone is not a rollback plan.
 
-See the [3.3.0 release notes](https://github.com/alibaba/nacos/releases/tag/3.3.0) and [next upgrade manual](https://nacos.io/en/docs/next/manual/admin/upgrading/).
+See the [3.3.1 release notes](https://github.com/alibaba/nacos/releases/tag/3.3.1), [3.3.0 release notes](https://github.com/alibaba/nacos/releases/tag/3.3.0) and [next upgrade manual](https://nacos.io/en/docs/next/manual/admin/upgrading/).
 
 ## Persistent data and optional capabilities
 
@@ -287,7 +345,7 @@ docker compose -f example/standalone-ai-registry.yaml up
 
 `NACOS_AI_REGISTRY_ENABLED` continues to control only MCP; Skill and ARD have separate switches. Update Compose port mappings when changing Registry/DNS ports. Private-network MCP tool imports require an explicit IP/CIDR allowlist.
 
-Nacos 3.3.0 binds DNS to the container loopback address by default. To expose DNS through Docker port mappings, explicitly set `NACOS_NAMING_DNS_BIND_ADDRESS=0.0.0.0` and publish both TCP and UDP ports only on trusted interfaces (for example, `-p 127.0.0.1:5353:5353/tcp -p 127.0.0.1:5353:5353/udp`).
+Starting with Nacos 3.3.0, DNS binds to the container loopback address by default. To expose DNS through Docker port mappings, explicitly set `NACOS_NAMING_DNS_BIND_ADDRESS=0.0.0.0` and publish both TCP and UDP ports only on trusted interfaces (for example, `-p 127.0.0.1:5353:5353/tcp -p 127.0.0.1:5353:5353/udp`).
 
 Standard/Slim bundle Skill Scanner and disable SkillSpector by default. Install or mount the SkillSpector runtime before setting its command and enabling it; existing persisted states may also need updating in Console. Lite defaults to `FUNCTION_MODE=microservice` with Pipeline disabled and bundles no Python, scanners or AI archives. The existing `build/Dockerfile.Lite` is for local builds; the publishing workflow releases only Standard/Slim.
 
